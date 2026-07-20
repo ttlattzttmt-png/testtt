@@ -4,7 +4,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { Navbar } from '@/components/ui/navbar';
 import { Footer } from '@/components/ui/footer';
 import { useUser, useFirestore, useDoc, useMemoFirebase, useCollection } from '@/firebase';
-import { doc, collection, query, orderBy, updateDoc, increment, setDoc, getDoc } from 'firebase/firestore';
+import { doc, collection, query, orderBy, updateDoc, increment, setDoc, getDoc, addDoc, deleteDoc } from 'firebase/firestore';
 import { 
   Loader2, 
   Clock, 
@@ -17,13 +17,17 @@ import {
   CheckCircle2,
   Volume2,
   Maximize,
-  Play
+  Play,
+  StickyNote,
+  Trash2
 } from 'lucide-react';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Slider } from '@/components/ui/slider';
+import { Textarea } from '@/components/ui/textarea';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
@@ -52,6 +56,9 @@ export default function CourseViewer() {
   const [duration, setDuration] = useState(0);
   const [seeking, setSeeking] = useState(false);
   const [showControls, setShowControls] = useState(true);
+  const [showNoteDialog, setShowNoteDialog] = useState(false);
+  const [noteText, setNoteText] = useState('');
+  const [noteTimestamp, setNoteTimestamp] = useState(0);
 
   const studentRef = useMemoFirebase(() => (firestore && user) ? doc(firestore, 'students', user.uid) : null, [firestore, user]);
   const { data: studentProfile } = useDoc(studentRef);
@@ -72,6 +79,9 @@ export default function CourseViewer() {
 
   const attemptsRef = useMemoFirebase(() => (firestore && user) ? collection(firestore, 'students', user.uid, 'quiz_attempts') : null, [firestore, user]);
   const { data: quizAttempts } = useCollection(attemptsRef);
+  const notesRef = useMemoFirebase(() => (firestore && user) ? collection(firestore, 'students', user.uid, 'video_notes') : null, [firestore, user]);
+  const { data: allNotes } = useCollection(notesRef);
+  const videoNotes = useMemo(() => (allNotes || []).filter((n: any) => n.contentId === activeContent?.id).sort((a: any, b: any) => a.timestamp - b.timestamp), [allNotes, activeContent]);
 
   // نظام التزامن الحي للإنجاز
   useEffect(() => {
@@ -143,6 +153,47 @@ export default function CourseViewer() {
   const handleSeekMouseUp = (value: number[]) => {
     setSeeking(false);
     playerRef.current?.seekTo(value[0]);
+  };
+  const handleSeekToNote = (timestamp: number) => {
+    playerRef.current?.seekTo(timestamp);
+    setPlayed(duration > 0 ? timestamp / duration : 0);
+  };
+
+  const handleOpenNoteDialog = () => {
+    setPlaying(false); // إيقاف الفيديو أوتوماتيك وقت كتابة الملاحظة
+    const currentTime = playerRef.current?.getCurrentTime ? playerRef.current.getCurrentTime() : played * duration;
+    setNoteTimestamp(currentTime);
+    setNoteText('');
+    setShowNoteDialog(true);
+  };
+
+  const handleSaveNote = async () => {
+    if (!firestore || !user || !activeContent || !noteText.trim()) return;
+    try {
+      await addDoc(collection(firestore, 'students', user.uid, 'video_notes'), {
+        courseId: id,
+        contentId: activeContent.id,
+        timestamp: noteTimestamp,
+        noteText: noteText.trim(),
+        createdAt: new Date().toISOString(),
+      });
+      toast({ title: "تم حفظ الملاحظة ✅" });
+      setShowNoteDialog(false);
+      setNoteText('');
+    } catch (e) {
+      console.error(e);
+      toast({ variant: "destructive", title: "تعذّر حفظ الملاحظة" });
+    }
+  };
+
+  const handleDeleteNote = async (noteId: string) => {
+    if (!firestore || !user) return;
+    try {
+      await deleteDoc(doc(firestore, 'students', user.uid, 'video_notes', noteId));
+      toast({ title: "تم حذف الملاحظة" });
+    } catch (e) {
+      console.error(e);
+    }
   };
 
   const toggleFullScreen = () => {
@@ -263,13 +314,30 @@ export default function CourseViewer() {
                       <div className="space-y-4">
                         <div className="flex items-center gap-3 md:gap-4">
                            <span className="text-[10px] text-white/70">{formatTime(played * duration)}</span>
-                           <Slider value={[played]} max={0.999999} step={0.000001} onValueChange={handleSeekChange} onValueCommit={handleSeekMouseUp} className="flex-grow cursor-pointer" />
+                           <div className="relative flex-grow">
+                             <Slider value={[played]} max={0.999999} step={0.000001} onValueChange={handleSeekChange} onValueCommit={handleSeekMouseUp} className="cursor-pointer" />
+                             <div className="absolute inset-0 top-1/2 -translate-y-1/2 pointer-events-none">
+                               {videoNotes.map((note: any) => (
+                                 <button
+                                   key={note.id}
+                                   type="button"
+                                   onClick={() => handleSeekToNote(note.timestamp)}
+                                   title={note.noteText}
+                                   className="absolute -translate-x-1/2 w-2.5 h-2.5 md:w-3 md:h-3 rounded-full bg-yellow-400 border-2 border-black/40 pointer-events-auto hover:scale-150 transition-transform z-20"
+                                   style={{ left: `${duration > 0 ? Math.min(100, (note.timestamp / duration) * 100) : 0}%` }}
+                                 />
+                               ))}
+                             </div>
+                           </div>
                            <span className="text-[10px] text-white/70">{formatTime(duration)}</span>
                         </div>
                         <div className="flex items-center justify-between">
                            <div className="flex items-center gap-4 md:gap-6">
                               <button onClick={handlePlayPause} className="text-white hover:text-primary transition-all">
                                 {playing ? <PauseCircle className="w-8 h-8 md:w-10 md:h-10" /> : <PlayCircle className="w-8 h-8 md:w-10 md:h-10" />}
+                              </button>
+                              <button onClick={handleOpenNoteDialog} className="text-white hover:text-primary transition-all" title="أضف ملاحظة هنا">
+                                <StickyNote className="w-6 h-6 md:w-7 md:h-7" />
                               </button>
                               <div className="hidden md:flex items-center gap-2 text-white/70">
                                  <Volume2 className="w-5 h-5" />
@@ -307,6 +375,35 @@ export default function CourseViewer() {
                     </div>
                   </div>
                 </Card>
+                {videoNotes.length > 0 && (
+                  <Card className="bg-card border-primary/10 shadow-lg p-6 rounded-2xl md:rounded-[2.5rem]">
+                    <h3 className="font-black text-sm md:text-base mb-4 flex items-center gap-2 justify-end text-primary">
+                      ملاحظاتي على المحاضرة دي <StickyNote className="w-4 h-4" />
+                    </h3>
+                    <div className="space-y-3">
+                      {videoNotes.map((note: any) => (
+                        <div key={note.id} className="flex items-start gap-3 flex-row-reverse bg-secondary/10 rounded-2xl p-4 border border-white/5">
+                          <button
+                            onClick={() => handleDeleteNote(note.id)}
+                            className="text-muted-foreground hover:text-destructive shrink-0"
+                            title="حذف الملاحظة"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                          <div className="flex-grow text-right space-y-1">
+                            <button
+                              onClick={() => handleSeekToNote(note.timestamp)}
+                              className="text-[10px] font-black text-primary bg-primary/10 px-2 py-0.5 rounded-full hover:bg-primary/20 transition-all"
+                            >
+                              {formatTime(note.timestamp)}
+                            </button>
+                            <p className="text-sm font-bold leading-relaxed">{note.noteText}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+                )}
               </div>
             ) : activeContent ? (
               <Card className="bg-card border-2 border-dashed border-primary/20 p-8 md:p-20 text-center space-y-6 md:space-y-8 rounded-[2rem] md:rounded-[3.5rem] shadow-2xl animate-in zoom-in-95 duration-500">
@@ -359,6 +456,28 @@ export default function CourseViewer() {
           </div>
         </div>
       </main>
+      <Dialog open={showNoteDialog} onOpenChange={setShowNoteDialog}>
+        <DialogContent className="rounded-[2rem] text-right" dir="rtl">
+          <DialogHeader>
+            <DialogTitle className="text-right">أضف ملاحظة عند {formatTime(noteTimestamp)}</DialogTitle>
+          </DialogHeader>
+          <Textarea
+            placeholder="اكتب ملاحظتك هنا..."
+            value={noteText}
+            onChange={(e) => setNoteText(e.target.value)}
+            className="min-h-[150px] text-right resize-none"
+            autoFocus
+          />
+          <DialogFooter className="sm:justify-start flex-row-reverse gap-2">
+            <Button onClick={handleSaveNote} disabled={!noteText.trim()} className="bg-primary text-primary-foreground font-black rounded-xl">
+              حفظ الملاحظة
+            </Button>
+            <Button variant="outline" onClick={() => setShowNoteDialog(false)} className="rounded-xl font-bold">
+              إلغاء
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Footer />
     </div>
   );
