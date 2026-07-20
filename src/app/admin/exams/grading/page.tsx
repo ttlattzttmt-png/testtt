@@ -23,7 +23,7 @@ import {
   Activity
 } from 'lucide-react';
 import { useFirestore, useCollection, useMemoFirebase, useUser, useDoc } from '@/firebase';
-import { collectionGroup, updateDoc, doc, collection, getDocs, query, where } from 'firebase/firestore';
+import { collectionGroup, updateDoc, doc, collection, getDocs, query, where, addDoc } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import { sendAutomatedMessage, formatExamResultMessage } from '@/lib/whatsapp-utils';
 import { cn } from '@/lib/utils';
@@ -348,14 +348,14 @@ function AttemptDetails({ attempt, studentInfo, onRelease }: any) {
         {isLoading ? (
           <div className="py-20 text-center"><Loader2 className="w-12 h-12 animate-spin mx-auto text-primary" /></div>
         ) : (
-          answers?.map((ans, i) => <AnswerRow key={ans.id} index={i} answer={ans} attempt={attempt} />)
+          answers?.map((ans, i) => <AnswerRow key={ans.id} index={i} answer={ans} attempt={attempt} examTitle={examData?.title} />)
         )}
       </CardContent>
     </Card>
   );
 }
 
-function AnswerRow({ index, answer, attempt }: any) {
+function AnswerRow({ index, answer, attempt, examTitle }: any) {
   const firestore = useFirestore();
   const qRef = useMemoFirebase(() => 
     (firestore && answer.questionId) ? doc(firestore, 'courses', attempt.courseId, 'content', attempt.courseContentId, 'questions', answer.questionId) : null, 
@@ -365,6 +365,24 @@ function AnswerRow({ index, answer, attempt }: any) {
 
   const handleUpdate = async (updates: any) => {
     await updateDoc(doc(firestore!, 'students', attempt.studentId, 'quiz_attempts', attempt.id, 'answers', answer.id), updates);
+
+    if (updates.isCorrect === false && answer.isCorrect !== false && firestore) {
+      try {
+        await addDoc(collection(firestore, 'students', attempt.studentId, 'error_bank'), {
+          questionId: answer.questionId,
+          questionText: question?.questionText || '',
+          questionType: answer.questionType,
+          imageUrl: question?.imageUrl || null,
+          studentAnswerText: answer.essayAnswerText || 'لم يكتب الطالب أي إجابة',
+          correctAnswerText: null,
+          courseId: attempt.courseId,
+          examId: attempt.courseContentId,
+          examTitle: examTitle || 'امتحان',
+          source: 'auto_grading',
+          createdAt: new Date().toISOString(),
+        });
+      } catch (e) { console.error('error_bank auto-add (grading) failed', e); }
+    }
   };
 
   return (

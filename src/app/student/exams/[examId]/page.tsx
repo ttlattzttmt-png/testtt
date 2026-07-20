@@ -17,7 +17,9 @@ import {
   ChevronRight,
   ChevronLeft,
   SendHorizontal,
-  Lock
+  Lock,
+  BookmarkPlus,
+  BookmarkCheck
 } from 'lucide-react';
 import { useUser, useFirebase, useFirestore, useCollection, useMemoFirebase, useDoc } from '@/firebase';
 import { collection, addDoc, doc, getDoc, getDocs, query, orderBy, where, updateDoc } from 'firebase/firestore';
@@ -39,6 +41,7 @@ export default function TakeExamPage() {
   const [timeLeft, setTimeLeft] = useState<number | null>(null);
   const [finishedResult, setFinishedResult] = useState<any>(null);
   const [isBlocked, setIsBlocked] = useState(false);
+  const [addedToBank, setAddedToBank] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (finishedResult) return;
@@ -110,6 +113,26 @@ export default function TakeExamPage() {
           const optsSnap = await getDocs(optsRef);
           const correctOpt = optsSnap.docs.find(d => d.data().isCorrect);
           if (correctOpt && correctOpt.id === ans.mcqOptionId) { correct = true; points = (Number(q.points) || 0); scoreAchieved += points; }
+
+          // تسجيل تلقائي في بنك الأخطاء لو الإجابة غلط أو متسابتش
+          if (!correct) {
+            const selectedOpt = optsSnap.docs.find(d => d.id === ans.mcqOptionId);
+            try {
+              await addDoc(collection(firestore, 'students', user.uid, 'error_bank'), {
+                questionId: q.id,
+                questionText: q.questionText,
+                questionType: q.questionType,
+                imageUrl: q.imageUrl || null,
+                studentAnswerText: selectedOpt?.data().optionText || 'لم يُجب الطالب',
+                correctAnswerText: correctOpt?.data().optionText || null,
+                courseId,
+                examId,
+                examTitle: exam?.title || 'امتحان',
+                source: 'auto',
+                createdAt: new Date().toISOString(),
+              });
+            } catch (bankErr) { console.error('error_bank auto-add failed', bankErr); }
+          }
         }
         submissionAnswers.push({ questionId: q.id, questionType: q.questionType, mcqSelectedOptionId: ans.mcqOptionId || null, essayAnswerText: ans.essayText || '', isCorrect: correct, scoreAchieved: points, maxPoints: (Number(q.points) || 0) });
       }
@@ -146,6 +169,42 @@ export default function TakeExamPage() {
       setFinishedResult({ score: finalPercent, points: scoreAchieved, total: totalPoints, isSuccess: finalPercent >= (exam?.passMarkPercentage || 50) });
       toast({ title: "تم تسليم الامتحان وتحديث التقدم" });
     } catch (e: any) { console.error(e); toast({ variant: "destructive", title: "خطأ في التسليم" }); } finally { setIsSubmitting(false); }
+  };
+  // إضافة أي سؤال يدويًا لبنك الأخطاء أثناء الامتحان (سواء الطالب جاوب صح أو غلط أو سيبه)
+  const addToErrorBank = async (q: any) => {
+    if (!firestore || !user || !courseId || addedToBank.has(q.id)) return;
+    try {
+      let studentAnswerText = 'لم يُجب الطالب';
+      let correctAnswerText: string | null = null;
+      if (q.questionType === 'MCQ') {
+        const optsSnap = await getDocs(collection(firestore, 'courses', courseId, 'content', examId as string, 'questions', q.id, 'options'));
+        const correctOpt = optsSnap.docs.find(d => d.data().isCorrect);
+        correctAnswerText = correctOpt?.data().optionText || null;
+        const selectedOpt = optsSnap.docs.find(d => d.id === answers[q.id]?.mcqOptionId);
+        studentAnswerText = selectedOpt?.data().optionText || 'لم يُجب الطالب';
+      } else {
+        studentAnswerText = (answers[q.id]?.essayText || '').trim() || 'لم يُجب الطالب';
+        correctAnswerText = null; // سؤال مقالي، هيتحدد بعد التصحيح اليدوي
+      }
+      await addDoc(collection(firestore, 'students', user.uid, 'error_bank'), {
+        questionId: q.id,
+        questionText: q.questionText,
+        questionType: q.questionType,
+        imageUrl: q.imageUrl || null,
+        studentAnswerText,
+        correctAnswerText,
+        courseId,
+        examId,
+        examTitle: exam?.title || 'امتحان',
+        source: 'manual',
+        createdAt: new Date().toISOString(),
+      });
+      setAddedToBank(prev => new Set(prev).add(q.id));
+      toast({ title: "تمت الإضافة لبنك الأخطاء", description: "هتلاقي السؤال ده جاهز للمراجعة بعدين." });
+    } catch (e) {
+      console.error(e);
+      toast({ variant: "destructive", title: "تعذّرت الإضافة لبنك الأخطاء" });
+    }
   };
 
   if (isBlocked) return (
@@ -206,7 +265,22 @@ export default function TakeExamPage() {
       </div>
       <main className="container mx-auto p-4 max-w-4xl pt-4 md:pt-6 space-y-6">
         <Card className="bg-card border-primary/10 rounded-2xl md:rounded-[2.5rem] p-6 md:p-10 shadow-2xl relative overflow-hidden">
-           <div className="flex justify-between items-center flex-row-reverse mb-6"><Badge className="bg-primary/10 text-primary border-primary/20 font-black px-3 md:px-4 py-1 text-[10px] md:text-sm rounded-full">سؤال {activeQuestionIndex + 1} من {questions.length}</Badge><Badge variant="secondary" className="font-bold text-[9px] md:text-xs">{currentQ.points} درجة</Badge></div>
+           <div className="flex justify-between items-center flex-row-reverse mb-6">
+              <div className="flex items-center gap-2">
+                <Badge className="bg-primary/10 text-primary border-primary/20 font-black px-3 md:px-4 py-1 text-[10px] md:text-sm rounded-full">سؤال {activeQuestionIndex + 1} من {questions.length}</Badge>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => addToErrorBank(currentQ)}
+                  disabled={addedToBank.has(currentQ.id)}
+                  className={cn("h-8 md:h-9 px-2.5 md:px-3 rounded-full text-[10px] md:text-xs font-black gap-1.5", addedToBank.has(currentQ.id) ? "border-accent/30 text-accent" : "border-primary/20 text-primary")}
+                >
+                  {addedToBank.has(currentQ.id) ? <BookmarkCheck className="w-3.5 h-3.5" /> : <BookmarkPlus className="w-3.5 h-3.5" />}
+                  {addedToBank.has(currentQ.id) ? 'مُضاف لبنك الأخطاء' : 'أضف لبنك الأخطاء'}
+                </Button>
+              </div>
+              <Badge variant="secondary" className="font-bold text-[9px] md:text-xs">{currentQ.points} درجة</Badge>
+           </div>
            {currentQ.imageUrl && (<div className="w-full rounded-xl md:rounded-2xl overflow-hidden border-2 border-primary/10 bg-black/5 mb-6 md:mb-8 flex justify-center shadow-inner"><img src={currentQ.imageUrl} alt="" className="w-full h-auto max-h-[400px] md:max-h-[600px] object-contain block" /></div>)}
            <h2 className="text-lg md:text-2xl font-bold leading-relaxed border-r-4 border-primary pr-3 md:pr-4 mb-6 md:mb-8">{currentQ.questionText}</h2>
            {currentQ.questionType === 'MCQ' ? (

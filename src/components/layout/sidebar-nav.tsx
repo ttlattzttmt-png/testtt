@@ -20,7 +20,8 @@ import {
   BarChart3,
   ShieldAlert,
   MessageCircle,
-  Trophy
+  Trophy,
+  XCircle
 } from 'lucide-react';
 import { useAuth, initiateSignOut, useUser, useFirestore, useDoc, useMemoFirebase } from '@/firebase';
 import { doc } from 'firebase/firestore';
@@ -64,6 +65,7 @@ export function SidebarNav({ isAdmin = false }: SidebarNavProps) {
     { label: 'كورساتي المفعلة', icon: <Video className="w-5 h-5" />, href: '/student/dashboard' },
     { label: 'استكشف الكورسات', icon: <Search className="w-5 h-5" />, href: '/courses' },
     { label: 'سجل درجاتي', icon: <ClipboardList className="w-5 h-5" />, href: '/student/exams' },
+    { label: 'بنك الأخطاء', icon: <XCircle className="w-5 h-5" />, href: '/student/error-bank' },
   ];
 
   const adminLinks = [
