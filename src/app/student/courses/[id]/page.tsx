@@ -48,6 +48,7 @@ export default function CourseViewer() {
   const playerRef = useRef<any>(null);
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const controlsTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const watchedSecondsBufferRef = useRef(0);
 
   const [playing, setPlaying] = useState(false);
   const [volume, setVolume] = useState(0.8);
@@ -122,6 +123,54 @@ export default function CourseViewer() {
     }, 45000);
     return () => clearInterval(interval);
   }, []);
+  // عداد ثواني المشاهدة الفعلية: بيزيد ثانية بثانية بس وقت التشغيل الفعلي (مش وقت الإيقاف)
+  useEffect(() => {
+    if (!playing) return;
+    const tickInterval = setInterval(() => {
+      watchedSecondsBufferRef.current += 1;
+    }, 1000);
+    return () => clearInterval(tickInterval);
+  }, [playing]);
+
+  // مزامنة دورية كل 5 ثواني مع قاعدة البيانات، عشان الأدمن يشوف الرقم بيتحدث أول بأول
+  useEffect(() => {
+    if (!firestore || !user || !activeContent) return;
+    const syncInterval = setInterval(async () => {
+      const secondsToFlush = watchedSecondsBufferRef.current;
+      if (secondsToFlush <= 0) return;
+      watchedSecondsBufferRef.current = 0;
+      try {
+        const progressDocRef = doc(firestore, 'students', user.uid, 'video_progress', activeContent.id);
+        await setDoc(progressDocRef, {
+          courseId: id,
+          contentId: activeContent.id,
+          studentId: user.uid,
+          watchedDurationInSeconds: increment(secondsToFlush),
+        }, { merge: true });
+      } catch (e) {
+        console.error('watch-time sync failed', e);
+        watchedSecondsBufferRef.current += secondsToFlush;
+      }
+    }, 5000);
+    return () => clearInterval(syncInterval);
+  }, [firestore, user, activeContent, id]);
+
+  // مزامنة أخيرة لما الطالب يغيّر الفيديو أو يقفل الصفحة عشان محدش ثواني تضيع
+  useEffect(() => {
+    return () => {
+      const secondsToFlush = watchedSecondsBufferRef.current;
+      watchedSecondsBufferRef.current = 0;
+      if (secondsToFlush > 0 && firestore && user && activeContent) {
+        const progressDocRef = doc(firestore, 'students', user.uid, 'video_progress', activeContent.id);
+        setDoc(progressDocRef, {
+          courseId: id,
+          contentId: activeContent.id,
+          studentId: user.uid,
+          watchedDurationInSeconds: increment(secondsToFlush),
+        }, { merge: true }).catch(() => {});
+      }
+    };
+  }, [activeContent, firestore, user, id]);
 
   const startControlsTimer = () => {
     if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);

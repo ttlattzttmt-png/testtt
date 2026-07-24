@@ -26,7 +26,8 @@ import {
   BookOpen,
   CheckCircle2,
   User as UserIcon,
-  MessageCircle
+  MessageCircle,
+  PlayCircle
 } from 'lucide-react';
 import { useFirestore, useCollection, useMemoFirebase, useUser, useDoc } from '@/firebase';
 import { collection, doc, query, orderBy, deleteDoc, collectionGroup } from 'firebase/firestore';
@@ -182,6 +183,9 @@ export default function AdminStudents() {
                   <StudentEnrollmentsProgress studentId={selectedStudent.id} />
                   <StudentAcademicAttempts studentId={selectedStudent.id} />
                 </div>
+                <div className="mt-8">
+                  <StudentWatchTime studentId={selectedStudent.id} />
+                </div>
               </div>
             </ScrollArea>
           )}
@@ -216,6 +220,60 @@ function StudentEnrollmentsProgress({ studentId }: { studentId: string }) {
             </div>
          ))
        }
+    </div>
+  );
+}
+function StudentWatchTime({ studentId }: { studentId: string }) {
+  const firestore = useFirestore();
+  const progressGroupRef = useMemoFirebase(() => collectionGroup(firestore, 'video_progress'), [firestore]);
+  const { data: allProgress, isLoading: isProgressLoading } = useCollection(progressGroupRef);
+
+  const contentGroupRef = useMemoFirebase(() => collectionGroup(firestore, 'content'), [firestore]);
+  const { data: allContent } = useCollection(contentGroupRef);
+
+  const studentProgress = useMemo(() => {
+    return (allProgress || [])
+      .filter((p: any) => p.studentId === studentId && (p.watchedDurationInSeconds || 0) > 0)
+      .sort((a: any, b: any) => (b.watchedDurationInSeconds || 0) - (a.watchedDurationInSeconds || 0));
+  }, [allProgress, studentId]);
+
+  const contentTitleMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    allContent?.forEach((c: any) => { map[c.id] = c.title; });
+    return map;
+  }, [allContent]);
+
+  const totalMinutes = useMemo(() => {
+    const totalSeconds = studentProgress.reduce((acc: number, p: any) => acc + (p.watchedDurationInSeconds || 0), 0);
+    return Math.round(totalSeconds / 60);
+  }, [studentProgress]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between flex-row-reverse">
+        <h3 className="text-lg font-black border-r-4 border-purple-500 pr-3 flex items-center gap-2 justify-end">
+          دقائق مشاهدة الفيديوهات <PlayCircle className="w-4 h-4" />
+        </h3>
+        <Badge className="bg-purple-500/10 text-purple-500 border-purple-500/20 font-black">
+          الإجمالي: {totalMinutes} دقيقة
+        </Badge>
+      </div>
+      {isProgressLoading ? (
+        <Loader2 className="w-6 h-6 animate-spin mx-auto text-purple-500" />
+      ) : studentProgress.length === 0 ? (
+        <p className="text-xs text-muted-foreground font-bold text-center py-6">الطالب لسه ماشافش أي فيديو.</p>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {studentProgress.map((p: any) => (
+            <div key={p.id} className="p-4 bg-secondary/10 border rounded-2xl flex flex-row-reverse justify-between items-center">
+              <p className="font-bold text-xs">{contentTitleMap[p.contentId] || 'محاضرة'}</p>
+              <Badge variant="outline" className="text-[10px] shrink-0">
+                {Math.round((p.watchedDurationInSeconds || 0) / 60)} دقيقة
+              </Badge>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
