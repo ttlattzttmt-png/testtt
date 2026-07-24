@@ -160,6 +160,10 @@ export default function CourseViewer() {
   };
 
   const handleOpenNoteDialog = () => {
+    // لو الفيديو في وضع العرض الكامل، اخرج منه الأول عشان النافذة تظهر صح
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
     setPlaying(false); // إيقاف الفيديو أوتوماتيك وقت كتابة الملاحظة
     const currentTime = playerRef.current?.getCurrentTime ? playerRef.current.getCurrentTime() : played * duration;
     setNoteTimestamp(currentTime);
